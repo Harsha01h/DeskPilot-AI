@@ -18,3 +18,12 @@ def test_live_mcp_server_authorization():
 def test_mcp_no_unrestricted_sql():
     from deskpilot.mcp_client import MCPClient
     with pytest.raises(ValueError): MCPClient().call('run_sql',query='SELECT 1')
+
+
+def test_live_ticket_dashboard():
+    import asyncio
+    from deskpilot.mcp_client import MCPClient, _call
+    from deskpilot.tickets import list_recent
+    assert isinstance(list_recent(MCPClient()), list)
+    with pytest.raises(RuntimeError):
+        asyncio.run(_call('list_tickets', {'employee_id':'E103'}))

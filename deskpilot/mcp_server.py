@@ -51,5 +51,17 @@ def create_ticket(employee_id: str, issue: str, request_id: str) -> dict:
                     (ticket_id,employee_id,redact(clean)))
     return {'ticket_id':str(ticket_id),'status':'open'}
 
+@mcp.tool()
+def list_tickets(employee_id: str) -> dict:
+    """List at most 50 recent tickets for the fixed authorized demo employee."""
+    _authorized(employee_id)
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute("SELECT ticket_id, issue, status, created_at FROM demo_employee_tickets "
+                    "ORDER BY created_at DESC, ticket_id LIMIT 50")
+        rows = cur.fetchall()
+    return {'tickets': [{'ticket_id': str(ticket_id), 'issue': redact(issue),
+                         'status': status, 'created_at': created_at.isoformat()}
+                        for ticket_id, issue, status, created_at in rows]}
+
 if __name__ == '__main__':
     mcp.run(transport='stdio')

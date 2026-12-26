@@ -4,7 +4,7 @@ import json
 import re
 from threading import Lock
 from .config import ROOT, env
-from .security import INJECTION, redact
+from .security import INJECTION, redact, normalize
 
 SECTION = re.compile(r'^##\s+([A-Z]+-\d+)\s*\|\s*(.+)$', re.M)
 
@@ -16,7 +16,7 @@ def load_passages(path=ROOT / 'policies'):
         matches = list(SECTION.finditer(raw))
         for i, match in enumerate(matches):
             body = raw[match.end():matches[i+1].start() if i+1 < len(matches) else len(raw)].strip()
-            if not body or INJECTION.search(body) or INJECTION.search(match.group(2)):
+            if not body or INJECTION.search(normalize(body)) or INJECTION.search(normalize(heading+" / "+match.group(2))):
                 continue
             passages.append({'id':match.group(1),'title':redact(heading+' / '+match.group(2)),
                              'source':file.name,'text':redact(body)})
@@ -62,6 +62,8 @@ def grounded_answer(passages, ids):
     if not isinstance(ids,list) or not ids or any(not isinstance(i,str) or i not in allowed for i in ids):
         return 'I could not find an answer in the available HR/IT policies. Please contact HR or IT.', []
     chosen = [allowed[i] for i in list(dict.fromkeys(ids))[:2]]
+    if any(INJECTION.search(normalize(p['text'])) or INJECTION.search(normalize(p['title'])) for p in chosen):
+        return 'I could not find an answer in the available HR/IT policies. Please contact HR or IT.', []
     # No model-generated prose or fabricated citations can escape this boundary.
     answer = '\n\n'.join(p['text']+' ['+p['id']+']' for p in chosen)
     sources = [p['source']+' · '+p['id']+' · '+p['title'] for p in chosen]

@@ -15,7 +15,10 @@ services:
       timeout: 3s
       retries: 20
   app:
-    build: .
+    build:
+      context: .
+      args:
+        ENABLE_PIPER: ${ENABLE_PIPER:-0}
     environment:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
@@ -27,6 +30,8 @@ services:
       PGUSER: deskpilot_agent
       PGPASSWORD: ${AGENT_DB_PASSWORD:-deskpilot_agent_demo_password}
       DATABASE_URL: ''
+      TTS_PROVIDER: ${TTS_PROVIDER:-local}
+      PIPER_MODEL: /opt/piper/en_US-lessac-medium.onnx
       CHROMA_PATH: /app/.chroma
     depends_on:
       db:

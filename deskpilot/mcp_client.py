@@ -7,7 +7,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from .config import ROOT, DEMO_EMPLOYEE
 
-ALLOWED = {'get_leave_balance','get_department','create_ticket'}
+ALLOWED = {'get_leave_balance','get_department','create_ticket','list_tickets'}
 
 async def _call(name, arguments):
     if name not in ALLOWED:

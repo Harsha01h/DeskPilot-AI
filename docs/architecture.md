@@ -40,3 +40,11 @@ flowchart TD
 - A private MCP stdio process is spawned per tool call for simplicity. A persistent authenticated MCP service and connection pooling would improve performance.
 - Policy sections are small and pre-chunked. Chroma index is fingerprinted by content and embedding model, and created on first policy request. Old index versions persist until volume cleanup.
 - Gemini 3.5 Flash-Lite performs routing, evidence selection and audio transcription. Gemini Embedding produces vectors. Free-tier access must be verified on the reviewer’s account. Use only synthetic data.
+
+## v2 additions
+
+The execution inspector records actual per-node and total graph wall time with bounded, non-sensitive metadata. It does not expose model prompts, raw tool payloads or private reasoning. Failed requests retain a safe error result, not partial sensitive state. STT and TTS latency are outside the measured graph interval.
+
+The ticket dashboard reads the latest 50 records via the authorized `list_tickets` MCP tool. A security-barrier view filters to E102, and the application role receives SELECT on that view only (its existing ticket ID permission for conflict handling is preserved). The UI validates UUIDs, status and timestamps and redacts displayed issue content. The migration is additive and must be run on existing volumes.
+
+Policy ingestion and final selected evidence now run injection checks on normalized text. This blocks tested obfuscations, not all attacks. Piper neural TTS is an optional local CPU build; runtime failures fall back to eSpeak, with the actual engine identified in the UI. The same sanitized graph output is used for both engines.

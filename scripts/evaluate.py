@@ -4,7 +4,7 @@ from deskpilot.graph import build_helpdesk
 from scripts.cases import CASES, assess
 
 def cell(text):
-    return str(text).replace('|','\\|').replace('\n',' ').replace('\r',' ')
+    return str(text).replace(' · ', ' / ').replace('|','\\|').replace('\n',' ').replace('\r',' ')
 
 def main():
     agent=build_helpdesk()
@@ -13,7 +13,7 @@ def main():
         result=agent.ask(case[1])
         results.append((case,result,assess(case,result)))
     passed=sum(ok for _,_,ok in results)
-    print(f'Live run: {datetime.now(timezone.utc).isoformat(timespec="seconds")} · {passed}/{len(results)} checks passed. Synthetic data.\n')
+    print(f'Live run: {datetime.now(timezone.utc).isoformat(timespec="seconds")} / {passed}/{len(results)} checks passed. Synthetic data.\n')
     print('| # | Question | Observed answer | Observed sources | Route | Result |')
     print('|---|---|---|---|---|---|')
     for i,(case,result,ok) in enumerate(results,1):

@@ -24,3 +24,11 @@ GRANT SELECT (employee_id, department, annual_leave, used_leave) ON employees TO
 GRANT INSERT (ticket_id, employee_id, issue) ON tickets TO deskpilot_agent;
 -- Column SELECT is required for the ON CONFLICT target, not for reading ticket content.
 GRANT SELECT (ticket_id) ON tickets TO deskpilot_agent;
+
+-- Idempotent v2 read-only dashboard migration. Run as the demo DB owner.
+BEGIN;
+CREATE OR REPLACE VIEW demo_employee_tickets WITH (security_barrier=true) AS
+    SELECT ticket_id, issue, status, created_at FROM tickets WHERE employee_id = 'E102';
+REVOKE ALL ON demo_employee_tickets FROM PUBLIC;
+GRANT SELECT ON demo_employee_tickets TO deskpilot_agent;
+COMMIT;

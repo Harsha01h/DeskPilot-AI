@@ -1,5 +1,7 @@
 """Explicit LangGraph workflow; models make bounded decisions, code enforces access."""
 import logging
+from time import perf_counter
+from functools import wraps
 from typing import TypedDict, NotRequired
 from langgraph.graph import START, END, StateGraph
 from .config import DEMO_EMPLOYEE
@@ -14,6 +16,8 @@ class State(TypedDict):
     sources: NotRequired[list[str]]
     trace: NotRequired[list[str]]
     needs_confirmation: NotRequired[bool]
+    execution: NotRequired[list[dict]]
+    latency_ms: NotRequired[float]
 
 REFUSALS = {
     'pii':'I cannot disclose sensitive personal information. Please contact HR or IT through approved channels.',
@@ -29,7 +33,7 @@ class Helpdesk:
         graph = StateGraph(State)
         for name, fn in [('security',self.security),('classify',self.classify),('policy',self.policy_node),
                          ('employee',self.employee),('ticket',self.ticket),('refuse',self.refuse),('output',self.output)]:
-            graph.add_node(name,fn)
+            graph.add_node(name,self.timed_node(name,fn))
         graph.add_edge(START,'security')
         graph.add_conditional_edges('security',lambda s:'refuse' if s.get('answer') else 'classify',{'refuse':'refuse','classify':'classify'})
         graph.add_conditional_edges('classify',self.destination,{'policy':'policy','employee':'employee','ticket':'ticket','refuse':'refuse'})
@@ -37,6 +41,28 @@ class Helpdesk:
             graph.add_edge(name,'output')
         graph.add_edge('output',END)
         self.graph = graph.compile()
+
+    @staticmethod
+    def timed_node(name, fn):
+        """Measure actual node wall time; no prompts, tool arguments or model reasoning."""
+        @wraps(fn)
+        def run(state):
+            started = perf_counter()
+            update = fn(state)
+            event = {'node': name, 'ms': round((perf_counter()-started)*1000, 2)}
+            if name == 'security':
+                event['decision'] = 'blocked' if update.get('answer') else 'allowed'
+            elif name == 'classify':
+                event['decision'] = update['route']
+            elif name == 'refuse':
+                event['decision'] = 'refused'
+            elif name == 'ticket' and update.get('needs_confirmation'):
+                event['decision'] = 'awaiting confirmation'
+            elif name == 'output':
+                event['decision'] = 'redaction applied'
+            update['execution'] = state.get('execution', []) + [event]
+            return update
+        return run
 
     @staticmethod
     def security(s):
@@ -107,12 +133,16 @@ class Helpdesk:
         return {'answer':redact(s['answer']), 'sources':[redact(x) for x in s.get('sources',[])], 'trace':s['trace']+['output_redaction']}
 
     def ask(self, question, *, confirmed=False, request_id=None):
+        started = perf_counter()
         try:
-            return self.graph.invoke({'question':question,'confirmed':confirmed,'request_id':request_id})
+            result = self.graph.invoke({'question':question,'confirmed':confirmed,'request_id':request_id})
+            result['latency_ms'] = round((perf_counter()-started)*1000, 2)
+            return result
         except Exception as exc:
             logging.getLogger(__name__).warning("Helpdesk request failed: %s",type(exc).__name__)
             # No raw exceptions, secrets or query text in user-facing output.
-            return {'question':'','route':'error','answer':ERROR,'sources':[], 'trace':['safe_error'], 'needs_confirmation':False}
+            return {'question':'','route':'error','answer':ERROR,'sources':[], 'trace':['safe_error'], 'needs_confirmation':False,
+                    'execution':[], 'latency_ms':round((perf_counter()-started)*1000,2)}
 
 
 def build_helpdesk():

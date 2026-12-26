@@ -1,0 +1,29 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GEMINI_API_KEY: ''
+      ENABLE_PIPER: '0'
+      TTS_PROVIDER: local
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and start local services (no model API calls)
+        run: docker compose up --build -d --wait
+      - name: Compile Python sources
+        run: docker compose exec -T app python -m compileall -q deskpilot scripts tests app.py
+      - name: Unit and local MCP integration tests
+        run: docker compose exec -T -e RUN_LIVE_TESTS=1 app python -m pytest -q
+      - name: Cleanup
+        if: always()
+        run: docker compose down -v

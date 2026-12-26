@@ -9,7 +9,9 @@ import streamlit as st
 from deskpilot.config import DEMO_EMPLOYEE
 from deskpilot.graph import build_helpdesk
 from deskpilot.security import normalize, redact
-from deskpilot.voice import transcribe, speak
+from deskpilot.voice import transcribe, speak_with_engine
+from deskpilot.mcp_client import MCPClient
+from deskpilot.tickets import list_recent
 from deskpilot.gemini_api import GeminiError
 
 
@@ -44,7 +46,7 @@ def get_agent():
 
 def init_state():
     defaults = {'history': [], 'pending': None, 'last_audio': None,
-                'audio_epoch': 0, 'autoplay_index': None}
+                'audio_epoch': 0, 'autoplay_index': None, 'ticket_rows': None}
     for key, value in defaults.items():
         if key not in st.session_state:
             st.session_state[key] = value
@@ -68,6 +70,7 @@ def sidebar():
             st.caption('DEMO EMPLOYEE')
             st.subheader(DEMO_EMPLOYEE)
             st.caption('Fixed demo identity · synthetic records')
+        page = st.radio('Workspace view', ['Assistant', 'Support tickets'], key='workspace_view')
         st.markdown('<div class="dp-side-label">02 / CAPABILITIES</div>', unsafe_allow_html=True)
         st.markdown('**Policy search**  \nHR and IT knowledge base')
         st.markdown('**Employee self-service**  \nLeave balance and department')
@@ -79,6 +82,7 @@ def sidebar():
         st.divider()
         st.caption('Local prototype, not a real employee login. Clearing the conversation does not delete submitted tickets.')
         st.caption('Voice recordings are sent to Gemini. Use synthetic information only; do not speak passwords or personal data.')
+    return page
 
 
 def handle(agent, question, voice=False, confirmed=False, request_id=None):
@@ -92,19 +96,68 @@ def handle(agent, question, voice=False, confirmed=False, request_id=None):
             st.session_state.history.append({'role': 'user', 'text': display,
                                              'mode': 'VOICE' if voice else 'TEXT'})
         item = {'role': 'assistant', 'text': result['answer'], 'sources': result['sources'],
-                'trace': result['trace'], 'route': result['route']}
+                'trace': result['trace'], 'route': result['route'],
+                'execution': result.get('execution', []), 'latency_ms': result.get('latency_ms')}
         if voice:
             try:
-                item['audio'], item['format'] = speak(result['answer'])
+                item['audio'], item['format'], item['engine'] = speak_with_engine(result['answer'])
             except Exception:
                 item['voice_error'] = True
         st.session_state.history.append(item)
+        if 'mcp:create_ticket' in item['trace']:
+            st.session_state.ticket_rows = None
         if item.get('audio'):
             st.session_state.autoplay_index = len(st.session_state.history) - 1
         st.session_state.pending = (
             {'question': result['question'], 'request_id': str(uuid.uuid4()), 'voice': voice}
             if result.get('needs_confirmation') else None
         )
+
+
+def render_inspector(item):
+    with st.expander('Execution inspector'):
+        st.caption('Actual graph timings · excludes speech transcription and synthesis')
+        a, b, c = st.columns(3)
+        latency = item.get('latency_ms')
+        a.metric('Graph latency', f'{latency / 1000:.2f} s' if latency is not None else 'N/A')
+        b.metric('Completed MCP calls', sum(t.startswith('mcp:') for t in item['trace']))
+        c.metric('Route', item['route'].replace('_', ' '))
+        for event in item.get('execution', []):
+            left, right = st.columns([4, 1])
+            left.text(event['node'] + (' / ' + event['decision'] if 'decision' in event else ''))
+            right.text(f"{event['ms']:.2f} ms")
+        if item['route'] == 'error':
+            st.caption('Request failed safely. Partial node details are not retained.')
+        st.caption('Execution trace')
+        for j, step in enumerate(item['trace'], 1):
+            st.code(f'{j:02d}  {step}', language=None)
+
+
+def render_tickets():
+    st.markdown('<div class="dp-masthead"><span>WORKSPACE / SUPPORT TICKETS</span><span class="dp-demo">LOCAL DEMO</span></div>', unsafe_allow_html=True)
+    st.title('Support tickets.')
+    st.caption('Read-only · authorized demo employee E102 · latest 50 records via MCP')
+    if st.button('Refresh tickets', type='primary') or st.session_state.ticket_rows is None:
+        try:
+            with st.spinner('Retrieving tickets through MCP…'):
+                st.session_state.ticket_rows = list_recent(MCPClient())
+        except Exception:
+            st.session_state.ticket_rows = None
+            st.error('Tickets unavailable. Ensure the v2 database migration has been applied and retry.')
+            return
+    rows = st.session_state.ticket_rows
+    a, b, c = st.columns(3)
+    a.metric('Recent tickets', len(rows))
+    b.metric('Open', sum(row['status'] == 'open' for row in rows))
+    c.metric('Closed', sum(row['status'] == 'closed' for row in rows))
+    if not rows:
+        st.info('No tickets yet. Create one in the Assistant and confirm the request.')
+    for row in rows:
+        with st.container(border=True):
+            st.caption(row['status'].upper() + ' / ' + row['created_at'])
+            st.code(row['ticket_id'], language=None)
+            st.text(row['issue'])
+    st.caption('Source: PostgreSQL via MCP / list_tickets. Counts cover the displayed records only.')
 
 
 def render_history():
@@ -122,11 +175,9 @@ def render_history():
                     for source in item['sources']:
                         st.text(source)
             if item.get('trace'):
-                with st.expander('Execution details'):
-                    for j, step in enumerate(item['trace'], 1):
-                        st.code(f'{j:02d}  {step}', language=None)
+                render_inspector(item)
             if item.get('audio'):
-                st.caption('SPOKEN ANSWER / AI-GENERATED')
+                st.caption('SPOKEN ANSWER / LOCAL ' + item.get('engine', 'TTS').upper())
                 st.audio(item['audio'], format=item['format'],
                          autoplay=i == st.session_state.autoplay_index)
             if item.get('voice_error'):
@@ -183,7 +234,10 @@ def main():
     st.markdown(f'<style>{(ROOT / "assets" / "deskpilot.css").read_text(encoding="utf-8")}</style>',
                 unsafe_allow_html=True)
     init_state()
-    sidebar()
+    page = sidebar()
+    if page == 'Support tickets':
+        render_tickets()
+        return
     st.markdown('''<div class="dp-masthead"><span>WORKSPACE / ASSISTANT</span>
         <span class="dp-demo">LOCAL DEMO</span></div>''', unsafe_allow_html=True)
     st.title('Workplace helpdesk.')
